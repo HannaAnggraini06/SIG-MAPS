@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Feature 5 - Export</title>
+
+  <link rel="stylesheet" href="style_map.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css"/>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="badge">GIS</div>
+        <div>
+          <h1>Export Data</h1>
+          <div class="muted small">GeoJSON (digitasi) • CSV (gempa dalam buffer)</div>
+        </div>
+      </div>
+
+      <section class="panel">
+        <h2>Input</h2>
+        <label>Min Magnitudo</label>
+        <input id="minMag" type="number" step="0.1" value="4.5" />
+
+        <label>Rentang Data</label>
+        <select id="timeRange">
+          <option value="day">24 jam</option>
+          <option value="week" selected>7 hari</option>
+          <option value="month">30 hari</option>
+        </select>
+
+        <label>Radius Buffer (km)</label>
+        <input id="bufferKm" type="number" step="1" value="50" />
+
+        <div class="grid2" style="margin-top:10px;">
+          <button id="btnLoadEq">Muat Gempa</button>
+          <button id="btnClearEq" class="ghost" type="button">Hapus Gempa</button>
+        </div>
+
+        <div class="grid2" style="margin-top:8px;">
+          <button id="btnClearBuffer" class="ghost" type="button">Hapus Buffer</button>
+          <button id="btnFocus" class="ghost" type="button">Fokus Sulawesi</button>
+        </div>
+
+        <div class="muted small" style="margin-top:8px;">
+          Klik peta untuk membuat buffer, lalu export CSV. Untuk GeoJSON, digitasi objek (marker/line/polygon) dulu.
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Output</h2>
+        <div class="grid2">
+          <button id="btnExportGeoJSON" class="ghost" type="button">Export GeoJSON</button>
+          <button id="btnExportCSV" class="ghost" type="button">Export CSV Buffer</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Legenda</h2>
+        <div class="muted small">
+          GeoJSON cocok untuk dibuka di QGIS, sedangkan CSV cocok untuk tabel laporan/rekap analisis.
+        </div>
+      </section>
+    </aside>
+
+    <main class="mapwrap"><div id="map"></div></main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+  <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+
+  <script>
+    (() => {
+      const SULAWESI_BBOX = [118.0, -6.5, 126.8, 2.5];
+      const [minLng, minLat, maxLng, maxLat] = SULAWESI_BBOX;
+      const sulBounds = [[minLat, minLng], [maxLat, maxLng]];
+
+      const map = L.map('map');
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+      map.fitBounds(sulBounds);
+
+      const eqCluster = L.markerClusterGroup().addTo(map);
+      const bufferLayer = L.geoJSON(null).addTo(map);
+      const clickLayer = L.layerGroup().addTo(map);
+
+      const drawnItems = new L.FeatureGroup().addTo(map);
+      map.addControl(new L.Control.Draw({
+        edit: { featureGroup: drawnItems, remove: true },
+        draw: { polygon:true, polyline:true, rectangle:true, marker:true, circle:false, circlemarker:false }
+      }));
+
+      let earthquakesAll = [];
+      let earthquakesInBuffer = [];
+
+      function inSulawesi(lat, lng){ return lng>=minLng && lng<=maxLng && lat>=minLat && lat<=maxLat; }
+      function usgsUrl(range){
+        if (range === 'day') return 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson';
+        if (range === 'month') return 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.geojson';
+        return 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_week.geojson';
+      }
+
+      async function loadEq(){
+        const minMag = Number(document.getElementById('minMag').value || 0);
+        const range = document.getElementById('timeRange').value;
+
+        const btn = document.getElementById('btnLoadEq');
+        btn.disabled = true; btn.textContent = 'Memuat...';
+
+        try{
+          eqCluster.clearLayers();
+          const res = await fetch(usgsUrl(range));
+          const gj = await res.json();
+
+          earthquakesAll = (gj.features || []).filter(f => {
+            const c = f.geometry?.coordinates;
+            if (!c || c.length < 2) return false;
+            const [lng, lat] = c;
+            const m = f.properties?.mag ?? 0;
+            return m >= minMag && inSulawesi(lat, lng);
+          });
+
+          earthquakesAll.forEach(f => {
+            const [lng, lat] = f.geometry.coordinates;
+            eqCluster.addLayer(L.circleMarker([lat, lng], { radius:5, weight:1 }));
+          });
+
+          if (!earthquakesAll.length) alert('Tidak ada gempa yang lolos filter.');
+        } catch(e){
+          console.error(e);
+          alert('Gagal load gempa. Cek console.');
+        } finally {
+          btn.disabled = false; btn.textContent = 'Muat Gempa';
+        }
+      }
+
+      function clearEq(){
+        eqCluster.clearLayers();
+        earthquakesAll = [];
+        earthquakesInBuffer = [];
+      }
+
+      function clearBuffer(){
+        bufferLayer.clearLayers();
+        clickLayer.clearLayers();
+        earthquakesInBuffer = [];
+      }
+
+      function analyzeAt(latlng){
+        const bufferKm = Number(document.getElementById('bufferKm').value || 0);
+        if (!bufferKm || bufferKm <= 0) return alert('Radius buffer harus > 0');
+        if (!earthquakesAll.length) return alert('Muat gempa dulu.');
+
+        clickLayer.clearLayers();
+        clickLayer.addLayer(L.circleMarker(latlng, { radius:6, weight:2, color:'#111', fillOpacity:0.9 }));
+
+        const pt = turf.point([latlng.lng, latlng.lat]);
+        const buf = turf.buffer(pt, bufferKm, { units:'kilometers' });
+
+        bufferLayer.clearLayers();
+        L.geoJSON(buf, { style:{ weight:2, color:'#111', fillOpacity:0.05 } }).addTo(bufferLayer);
+
+        earthquakesInBuffer = [];
+        earthquakesAll.forEach(f => {
+          const [lng, lat] = f.geometry.coordinates;
+          const p = turf.point([lng, lat]);
+          if (turf.booleanPointInPolygon(p, buf)) earthquakesInBuffer.push(f);
+        });
+      }
+
+      map.on('click', e => analyzeAt(e.latlng));
+
+      function askType(layer){
+        const isMarker = layer instanceof L.Marker;
+        const t = prompt(
+          isMarker ? 'Tipe marker? shelter / posko / lainnya' : 'Tipe objek? zona_tsunami / jalur_evakuasi / lainnya',
+          isMarker ? 'shelter' : 'zona_tsunami'
+        ) || 'lainnya';
+
+        layer.feature = layer.feature || { type:'Feature', properties:{}, geometry:null };
+        layer.feature.properties = layer.feature.properties || {};
+        layer.feature.properties.type = t.toLowerCase();
+      }
+      map.on(L.Draw.Event.CREATED, (e)=>{ askType(e.layer); drawnItems.addLayer(e.layer); });
+
+      function downloadText(filename, text, mime){
+        const blob = new Blob([text], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+
+      function exportGeoJSON(){
+        const fc = drawnItems.toGeoJSON();
+        downloadText('digitasi_sulawesi.geojson', JSON.stringify(fc, null, 2), 'application/geo+json');
+      }
+
+      function exportCSV(){
+        if (!earthquakesInBuffer.length) return alert('Belum ada gempa dalam buffer. Klik peta dulu.');
+
+        const rows = earthquakesInBuffer.map(f => {
+          const [lng, lat, depth] = f.geometry.coordinates;
+          const p = f.properties || {};
+          return {
+            time: p.time ? new Date(p.time).toISOString() : '',
+            magnitude: p.mag ?? '',
+            depth_km: depth ?? '',
+            place: (p.place || '').replaceAll(',', ' '),
+            latitude: lat,
+            longitude: lng,
+            url: p.url || ''
+          };
+        });
+
+        const header = Object.keys(rows[0]);
+        const lines = [ header.join(','), ...rows.map(r => header.map(h => String(r[h] ?? '')).join(',')) ];
+        downloadText('gempa_dalam_buffer.csv', lines.join('\n'), 'text/csv');
+      }
+
+      document.getElementById('btnLoadEq').addEventListener('click', loadEq);
+      document.getElementById('btnClearEq').addEventListener('click', clearEq);
+      document.getElementById('btnClearBuffer').addEventListener('click', clearBuffer);
+      document.getElementById('btnFocus').addEventListener('click', () => map.fitBounds(sulBounds));
+      document.getElementById('btnExportGeoJSON').addEventListener('click', exportGeoJSON);
+      document.getElementById('btnExportCSV').addEventListener('click', exportCSV);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Feature 4 - Digitasi</title>
+
+  <link rel="stylesheet" href="style_map.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css"/>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="badge">GIS</div>
+        <div>
+          <h1>Digitasi Peta</h1>
+          <div class="muted small">Zona Tsunami • Jalur Evakuasi • Shelter</div>
+        </div>
+      </div>
+
+      <section class="panel">
+        <h2>Petunjuk</h2>
+        <div class="muted small">
+          Gunakan tool gambar di kiri peta (marker/polyline/polygon). Setelah selesai menggambar, isi tipe:
+          <b>shelter</b>, <b>posko</b>, <b>zona_tsunami</b>, atau <b>jalur_evakuasi</b>.
+          Hasil digitasi otomatis tersimpan di LocalStorage.
+        </div>
+
+        <div class="grid2" style="margin-top:10px;">
+          <button id="btnClearDraw" class="ghost" type="button">Hapus Digitasi</button>
+          <button id="btnReloadDraw" class="ghost" type="button">Reload Storage</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Contoh Penggunaan</h2>
+        <div class="muted small">
+          (1) Gambar polygon pesisir → type <b>zona_tsunami</b><br>
+          (2) Tambah marker titik aman → type <b>shelter</b><br>
+          (3) Gambar polyline rute → type <b>jalur_evakuasi</b>
+        </div>
+      </section>
+    </aside>
+
+    <main class="mapwrap"><div id="map"></div></main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+
+  <script>
+    (() => {
+      const SULAWESI_BBOX = [118.0, -6.5, 126.8, 2.5];
+      const [minLng, minLat, maxLng, maxLat] = SULAWESI_BBOX;
+
+      const map = L.map('map');
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+      map.fitBounds([[minLat, minLng], [maxLat, maxLng]]);
+
+      const drawnItems = new L.FeatureGroup().addTo(map);
+
+      map.addControl(new L.Control.Draw({
+        edit: { featureGroup: drawnItems, remove: true },
+        draw: { polygon:true, polyline:true, rectangle:true, marker:true, circle:false, circlemarker:false }
+      }));
+
+      function saveDrawn(){
+        localStorage.setItem('drawn_geojson', JSON.stringify(drawnItems.toGeoJSON()));
+      }
+
+      function loadDrawn(){
+        const raw = localStorage.getItem('drawn_geojson');
+        if (!raw) return;
+        try{
+          const fc = JSON.parse(raw);
+          const gj = L.geoJSON(fc, {
+            onEachFeature:(feature, layer)=>{
+              const t = feature?.properties?.type || 'digitasi';
+              layer.bindPopup(`<b>${t}</b>`);
+            }
+          });
+          gj.eachLayer(l => drawnItems.addLayer(l));
+        } catch(e){
+          console.warn('Load gagal:', e);
+        }
+      }
+
+      function askType(layer){
+        const isMarker = layer instanceof L.Marker;
+        const t = prompt(
+          isMarker ? 'Tipe marker? shelter / posko / lainnya' : 'Tipe objek? zona_tsunami / jalur_evakuasi / lainnya',
+          isMarker ? 'shelter' : 'zona_tsunami'
+        ) || 'lainnya';
+
+        layer.feature = layer.feature || { type:'Feature', properties:{}, geometry:null };
+        layer.feature.properties = layer.feature.properties || {};
+        layer.feature.properties.type = t.toLowerCase();
+        layer.bindPopup(`<b>${layer.feature.properties.type}</b>`);
+      }
+
+      map.on(L.Draw.Event.CREATED, (e)=>{
+        askType(e.layer);
+        drawnItems.addLayer(e.layer);
+        saveDrawn();
+      });
+
+      map.on(L.Draw.Event.EDITED, saveDrawn);
+      map.on(L.Draw.Event.DELETED, saveDrawn);
+
+      document.getElementById('btnClearDraw').addEventListener('click', ()=>{
+        drawnItems.clearLayers();
+        localStorage.removeItem('drawn_geojson');
+      });
+
+      document.getElementById('btnReloadDraw').addEventListener('click', ()=>{
+        drawnItems.clearLayers();
+        loadDrawn();
+      });
+
+      loadDrawn();
+    })();
+  </script>
+</body>
+</html>

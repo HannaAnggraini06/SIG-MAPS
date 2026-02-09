@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Feature 2 - Gempa Sulawesi</title>
+
+  <link rel="stylesheet" href="style_map.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="badge">GIS</div>
+        <div>
+          <h1>Layer Gempa</h1>
+          <div class="muted small">GeoJSON (USGS) • Filter Sulawesi • Popup Detail</div>
+        </div>
+      </div>
+
+      <section class="panel">
+        <h2>Input</h2>
+        <label>Min Magnitudo (M)</label>
+        <input id="minMag" type="number" step="0.1" value="4.5" />
+
+        <label>Rentang Data</label>
+        <select id="timeRange">
+          <option value="day">24 jam</option>
+          <option value="week" selected>7 hari</option>
+          <option value="month">30 hari</option>
+        </select>
+
+        <div class="grid2" style="margin-top:10px;">
+          <button id="btnLoadEq">Muat Gempa</button>
+          <button id="btnClearEq" class="ghost" type="button">Hapus</button>
+        </div>
+
+        <div class="grid2" style="margin-top:8px;">
+          <button id="btnFocus" class="ghost" type="button">Fokus Sulawesi</button>
+          <button id="btnFitAll" class="ghost" type="button">Fit Semua Titik</button>
+        </div>
+
+        <div class="muted small" style="margin-top:8px;">
+          Klik titik gempa untuk melihat: magnitudo, kedalaman, waktu, dan lokasi.
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Legenda Magnitudo</h2>
+        <div class="legend">
+          <div><span class="dot m7"></span> M ≥ 7</div>
+          <div><span class="dot m6"></span> 6 ≤ M &lt; 7</div>
+          <div><span class="dot m5"></span> 5 ≤ M &lt; 6</div>
+          <div><span class="dot m4"></span> 4 ≤ M &lt; 5</div>
+          <div><span class="dot m0"></span> lainnya</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Catatan</h2>
+        <div class="muted small">
+          Data dibatasi BBOX Sulawesi untuk fokus studi kasus. Titik di-cluster agar tetap rapi saat zoom out.
+        </div>
+      </section>
+    </aside>
+
+    <main class="mapwrap">
+      <div id="map"></div>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+
+  <script>
+    (() => {
+      const SULAWESI_BBOX = [118.0, -6.5, 126.8, 2.5];
+      const [minLng, minLat, maxLng, maxLat] = SULAWESI_BBOX;
+      const sulBounds = [[minLat, minLng], [maxLat, maxLng]];
+
+      // state sederhana agar "fit semua titik" bisa
+      let lastBounds = null;
+
+      const map = L.map('map');
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+      map.fitBounds(sulBounds);
+
+      const eqCluster = L.markerClusterGroup().addTo(map);
+
+      function usgsUrl(range) {
+        if (range === 'day') return 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson';
+        if (range === 'month') return 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.geojson';
+        return 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_week.geojson';
+      }
+
+      function inSulawesi(lat, lng) {
+        return (lng >= minLng && lng <= maxLng && lat >= minLat && lat <= maxLat);
+      }
+
+      function magColor(m) {
+        if (m >= 7) return '#b10026';
+        if (m >= 6) return '#e31a1c';
+        if (m >= 5) return '#fd8d3c';
+        if (m >= 4) return '#fecc5c';
+        return '#d9d9d9';
+      }
+
+      function markerStyle(mag) {
+        const r = Math.max(4, Math.min(22, mag * 2.6));
+        return { radius: r, color:'#333', weight:1, fillColor:magColor(mag), fillOpacity:0.75 };
+      }
+
+      function clearEq() {
+        eqCluster.clearLayers();
+        lastBounds = null;
+      }
+
+      async function loadEq() {
+        const minMag = Number(document.getElementById('minMag').value || 0);
+        const range = document.getElementById('timeRange').value;
+
+        const btn = document.getElementById('btnLoadEq');
+        btn.disabled = true;
+        btn.textContent = 'Memuat...';
+
+        try {
+          clearEq();
+
+          const res = await fetch(usgsUrl(range));
+          if (!res.ok) throw new Error('Fetch gagal ' + res.status);
+          const gj = await res.json();
+
+          const feats = (gj.features || []).filter(f => {
+            const c = f.geometry?.coordinates;
+            if (!c || c.length < 2) return false;
+            const [lng, lat] = c;
+            const m = f.properties?.mag ?? 0;
+            return m >= minMag && inSulawesi(lat, lng);
+          });
+
+          feats.forEach(f => {
+            const [lng, lat, depth] = f.geometry.coordinates;
+            const m = f.properties?.mag ?? 0;
+            const place = f.properties?.place ?? '-';
+            const time = f.properties?.time ? new Date(f.properties.time).toLocaleString('id-ID') : '-';
+
+            const cm = L.circleMarker([lat, lng], markerStyle(m));
+            cm.bindPopup(`
+              <b>Gempa</b><br>
+              <b>M:</b> ${m}<br>
+              <b>Kedalaman:</b> ${depth ?? '-'} km<br>
+              <b>Waktu:</b> ${time}<br>
+              <b>Lokasi:</b> ${place}
+            `);
+            eqCluster.addLayer(cm);
+          });
+
+          if (feats.length) {
+            lastBounds = L.latLngBounds(
+              feats.map(f => {
+                const [lng, lat] = f.geometry.coordinates;
+                return [lat, lng];
+              })
+            );
+          } else {
+            alert('Tidak ada gempa yang lolos filter (Sulawesi + min magnitudo).');
+          }
+        } catch (e) {
+          console.error(e);
+          alert('Error memuat gempa. Cek console.');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Muat Gempa';
+        }
+      }
+
+      document.getElementById('btnLoadEq').addEventListener('click', loadEq);
+      document.getElementById('btnClearEq').addEventListener('click', clearEq);
+      document.getElementById('btnFocus').addEventListener('click', () => map.fitBounds(sulBounds));
+      document.getElementById('btnFitAll').addEventListener('click', () => {
+        if (lastBounds) map.fitBounds(lastBounds.pad(0.15));
+        else alert('Belum ada data untuk di-fit. Klik "Muat Gempa" dulu.');
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Feature 1 - Map Init Sulawesi</title>
+
+  <link rel="stylesheet" href="style_map.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="badge">GIS</div>
+        <div>
+          <h1>Map Init Sulawesi</h1>
+          <div class="muted small">Basemap Switcher + Layer Control + Scale</div>
+        </div>
+      </div>
+
+      <section class="panel">
+        <h2>Tujuan</h2>
+        <div class="muted small">
+          Menyediakan pondasi peta: pilihan basemap, kontrol layer, skala jarak, dan fokus awal ke wilayah Sulawesi.
+        </div>
+
+        <div class="grid2" style="margin-top:10px;">
+          <button id="btnFocus">Fokus Sulawesi</button>
+          <button id="btnReset" class="ghost" type="button">Reset Zoom</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Legenda (contoh)</h2>
+        <div class="legend">
+          <div><span class="dot m7"></span> M ≥ 7</div>
+          <div><span class="dot m6"></span> 6 ≤ M &lt; 7</div>
+          <div><span class="dot m5"></span> 5 ≤ M &lt; 6</div>
+          <div><span class="dot m4"></span> 4 ≤ M &lt; 5</div>
+          <div><span class="dot m0"></span> lainnya</div>
+        </div>
+      </section>
+
+      <div class="muted small">
+        Tip: Imagery membantu melihat garis pantai (tsunami), Topo membantu melihat kontur/ketinggian (evakuasi).
+      </div>
+    </aside>
+
+    <main class="mapwrap">
+      <div id="map"></div>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    (() => {
+      const SULAWESI_BBOX = [118.0, -6.5, 126.8, 2.5];
+      const [minLng, minLat, maxLng, maxLat] = SULAWESI_BBOX;
+      const sulBounds = [[minLat, minLng], [maxLat, maxLng]];
+
+      const map = L.map('map');
+
+      const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+
+      const esriImagery = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { attribution: 'Tiles &copy; Esri' }
+      );
+
+      const esriTopo = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        { attribution: 'Tiles &copy; Esri' }
+      );
+
+      // overlay contoh (biar layer control terlihat)
+      const overlayDummy = L.layerGroup().addTo(map);
+
+      L.control.layers(
+        { "OpenStreetMap": osm, "Esri Imagery": esriImagery, "Esri Topo": esriTopo },
+        { "Overlay Contoh": overlayDummy },
+        { collapsed: false }
+      ).addTo(map);
+
+      L.control.scale({ imperial: false }).addTo(map);
+
+      map.fitBounds(sulBounds);
+
+      document.getElementById('btnFocus').addEventListener('click', () => map.fitBounds(sulBounds));
+      document.getElementById('btnReset').addEventListener('click', () => map.setView([-2.0, 121.5], 5));
+    })();
+  </script>
+</body>
+</html>

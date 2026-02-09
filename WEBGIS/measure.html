@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Feature 6 - Measure Tool</title>
+
+  <link rel="stylesheet" href="style_map.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="badge">GIS</div>
+        <div>
+          <h1>Measure Tool</h1>
+          <div class="muted small">Ukur jarak jalur evakuasi (klik titik)</div>
+        </div>
+      </div>
+
+      <section class="panel">
+        <h2>Kontrol</h2>
+        <div class="grid3">
+          <button id="btnStart">Mulai</button>
+          <button id="btnFinish" class="ghost" type="button">Selesai</button>
+          <button id="btnClear" class="ghost" type="button">Clear</button>
+        </div>
+
+        <div class="mono" style="margin-top:10px;">
+          Status: <span id="status">Idle</span><br>
+          Titik: <span id="pointsCount">0</span><br>
+          Segmen terakhir: <span id="lastSeg">-</span><br>
+          Total jarak: <span id="totalDist">-</span>
+        </div>
+
+        <div class="muted small" style="margin-top:8px;">
+          Klik <b>Mulai</b> → klik beberapa titik mengikuti jalur evakuasi → lihat total jarak.
+          Double click untuk selesai cepat.
+        </div>
+      </section>
+    </aside>
+
+    <main class="mapwrap"><div id="map"></div></main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    (() => {
+      const SULAWESI_BBOX = [118.0, -6.5, 126.8, 2.5];
+      const [minLng, minLat, maxLng, maxLat] = SULAWESI_BBOX;
+
+      const map = L.map('map');
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+      map.fitBounds([[minLat, minLng], [maxLat, maxLng]]);
+
+      const elStatus = document.getElementById('status');
+      const elCount  = document.getElementById('pointsCount');
+      const elLast   = document.getElementById('lastSeg');
+      const elTotal  = document.getElementById('totalDist');
+
+      let measuring = false;
+      let points = [];
+      let markers = [];
+      let line = null;
+
+      function fmt(meters){
+        if (meters == null || Number.isNaN(meters)) return '-';
+        if (meters < 1000) return `${meters.toFixed(0)} m`;
+        return `${(meters/1000).toFixed(2)} km`;
+      }
+
+      function recompute(){
+        elCount.textContent = String(points.length);
+        if (points.length < 2){
+          elLast.textContent = '-';
+          elTotal.textContent = points.length === 1 ? '0 m' : '-';
+          return;
+        }
+        const a = points[points.length-2], b = points[points.length-1];
+        elLast.textContent = fmt(map.distance(a,b));
+
+        let total = 0;
+        for (let i=1;i<points.length;i++) total += map.distance(points[i-1], points[i]);
+        elTotal.textContent = fmt(total);
+      }
+
+      function redraw(){
+        if (line) map.removeLayer(line);
+        if (points.length >= 2) line = L.polyline(points, { weight:4 }).addTo(map);
+      }
+
+      function addPoint(latlng){
+        points.push(latlng);
+        markers.push(L.circleMarker(latlng, { radius:6, weight:2, color:'#111', fillOpacity:0.9 }).addTo(map));
+        redraw();
+        recompute();
+      }
+
+      function start(){ measuring = true; elStatus.textContent = 'Measuring'; }
+      function finish(){ measuring = false; elStatus.textContent = 'Selesai'; }
+      function clear(){
+        measuring = false; elStatus.textContent = 'Idle';
+        points = [];
+        markers.forEach(m => map.removeLayer(m));
+        markers = [];
+        if (line) map.removeLayer(line);
+        line = null;
+        recompute();
+      }
+
+      document.getElementById('btnStart').addEventListener('click', start);
+      document.getElementById('btnFinish').addEventListener('click', finish);
+      document.getElementById('btnClear').addEventListener('click', clear);
+
+      map.on('click', (e)=>{ if (measuring) addPoint(e.latlng); });
+      map.on('dblclick', ()=>{ if (measuring) finish(); });
+      map.doubleClickZoom.disable();
+
+      recompute();
+    })();
+  </script>
+</body>
+</html>

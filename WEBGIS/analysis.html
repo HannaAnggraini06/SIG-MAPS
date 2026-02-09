@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Feature 3 - Buffer Analisis</title>
+
+  <link rel="stylesheet" href="style_map.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="badge">GIS</div>
+        <div>
+          <h1>Buffer Analisis</h1>
+          <div class="muted small">Klik lokasi → Buffer → Statistik Gempa</div>
+        </div>
+      </div>
+
+      <section class="panel">
+        <h2>Input</h2>
+        <label>Min Magnitudo</label>
+        <input id="minMag" type="number" step="0.1" value="4.5" />
+
+        <label>Rentang Data</label>
+        <select id="timeRange">
+          <option value="day">24 jam</option>
+          <option value="week" selected>7 hari</option>
+          <option value="month">30 hari</option>
+        </select>
+
+        <label>Radius Buffer (km)</label>
+        <input id="bufferKm" type="number" step="1" value="50" />
+
+        <div class="grid2" style="margin-top:10px;">
+          <button id="btnLoadEq">Muat Gempa</button>
+          <button id="btnClearBuffer" class="ghost" type="button">Hapus Buffer</button>
+        </div>
+
+        <div class="grid2" style="margin-top:8px;">
+          <button id="btnClearEq" class="ghost" type="button">Hapus Gempa</button>
+          <button id="btnFocus" class="ghost" type="button">Fokus Sulawesi</button>
+        </div>
+
+        <div class="muted small" style="margin-top:8px;">
+          Langkah: (1) muat data gempa, (2) klik peta untuk analisis radius.
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Output</h2>
+        <div class="kv mono">
+          <div>Koordinat klik: <span id="clickedCoord">-</span></div>
+          <div>Jumlah gempa: <span id="eqCount">-</span></div>
+          <div>Gempa terbesar: <span id="eqMax">-</span></div>
+          <div>Gempa terdekat: <span id="eqNearest">-</span></div>
+        </div>
+      </section>
+    </aside>
+
+    <main class="mapwrap"><div id="map"></div></main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+
+  <script>
+    (() => {
+      const SULAWESI_BBOX = [118.0, -6.5, 126.8, 2.5];
+      const [minLng, minLat, maxLng, maxLat] = SULAWESI_BBOX;
+      const sulBounds = [[minLat, minLng], [maxLat, maxLng]];
+
+      const map = L.map('map');
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+      map.fitBounds(sulBounds);
+
+      const eqCluster = L.markerClusterGroup().addTo(map);
+      const bufferLayer = L.geoJSON(null).addTo(map);
+      const clickLayer = L.layerGroup().addTo(map);
+
+      let earthquakesAll = [];
+      let earthquakesInBuffer = [];
+
+      const elCoord = document.getElementById('clickedCoord');
+      const elCount = document.getElementById('eqCount');
+      const elMax = document.getElementById('eqMax');
+      const elNearest = document.getElementById('eqNearest');
+      const set = (el, t) => el.textContent = t;
+
+      function inSulawesi(lat, lng){ return lng>=minLng && lng<=maxLng && lat>=minLat && lat<=maxLat; }
+      function usgsUrl(range){
+        if (range === 'day') return 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson';
+        if (range === 'month') return 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.geojson';
+        return 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_week.geojson';
+      }
+
+      async function loadEq(){
+        const minMag = Number(document.getElementById('minMag').value || 0);
+        const range = document.getElementById('timeRange').value;
+
+        const btn = document.getElementById('btnLoadEq');
+        btn.disabled = true; btn.textContent = 'Memuat...';
+
+        try{
+          eqCluster.clearLayers();
+          const res = await fetch(usgsUrl(range));
+          const gj = await res.json();
+
+          earthquakesAll = (gj.features || []).filter(f => {
+            const c = f.geometry?.coordinates;
+            if (!c || c.length < 2) return false;
+            const [lng, lat] = c;
+            const m = f.properties?.mag ?? 0;
+            return m >= minMag && inSulawesi(lat, lng);
+          });
+
+          earthquakesAll.forEach(f => {
+            const [lng, lat] = f.geometry.coordinates;
+            eqCluster.addLayer(L.circleMarker([lat, lng], { radius:5, weight:1 }));
+          });
+
+          if (!earthquakesAll.length) alert('Tidak ada gempa yang lolos filter.');
+        } catch(e){
+          console.error(e);
+          alert('Gagal load gempa. Cek console.');
+        } finally {
+          btn.disabled = false; btn.textContent = 'Muat Gempa';
+        }
+      }
+
+      function clearEq(){
+        eqCluster.clearLayers();
+        earthquakesAll = [];
+        earthquakesInBuffer = [];
+        clearBuffer();
+      }
+
+      function clearBuffer(){
+        bufferLayer.clearLayers();
+        clickLayer.clearLayers();
+        earthquakesInBuffer = [];
+        set(elCoord,'-'); set(elCount,'-'); set(elMax,'-'); set(elNearest,'-');
+      }
+
+      function formatKm(km){
+        if (km < 1) return `${(km*1000).toFixed(0)} m`;
+        return `${km.toFixed(2)} km`;
+      }
+
+      function analyzeAt(latlng){
+        const bufferKm = Number(document.getElementById('bufferKm').value || 0);
+        if (!bufferKm || bufferKm <= 0) return alert('Radius buffer harus > 0');
+        if (!earthquakesAll.length) return alert('Muat gempa dulu.');
+
+        set(elCoord, `${latlng.lat.toFixed(6)}, ${latlng.lng.toFixed(6)}`);
+
+        clickLayer.clearLayers();
+        clickLayer.addLayer(L.circleMarker(latlng, { radius:6, weight:2, color:'#111', fillOpacity:0.9 }));
+
+        const pt = turf.point([latlng.lng, latlng.lat]);
+        const buf = turf.buffer(pt, bufferKm, { units:'kilometers' });
+
+        bufferLayer.clearLayers();
+        L.geoJSON(buf, { style:{ weight:2, color:'#111', fillOpacity:0.05 } }).addTo(bufferLayer);
+
+        earthquakesInBuffer = [];
+        let maxMag = -Infinity, maxF = null;
+        let nearKm = Infinity, nearF = null;
+
+        earthquakesAll.forEach(f => {
+          const [lng, lat] = f.geometry.coordinates;
+          const p = turf.point([lng, lat]);
+          if (!turf.booleanPointInPolygon(p, buf)) return;
+
+          earthquakesInBuffer.push(f);
+
+          const mag = f.properties?.mag ?? 0;
+          if (mag > maxMag){ maxMag = mag; maxF = f; }
+
+          const d = turf.distance(pt, p, { units:'kilometers' });
+          if (d < nearKm){ nearKm = d; nearF = f; }
+        });
+
+        set(elCount, String(earthquakesInBuffer.length));
+        set(elMax, maxF ? `M ${maxF.properties.mag} — ${maxF.properties.place||'-'}` : '-');
+        set(elNearest, nearF ? `${formatKm(nearKm)} — M ${nearF.properties.mag} — ${nearF.properties.place||'-'}` : '-');
+      }
+
+      map.on('click', e => analyzeAt(e.latlng));
+
+      document.getElementById('btnLoadEq').addEventListener('click', loadEq);
+      document.getElementById('btnClearEq').addEventListener('click', clearEq);
+      document.getElementById('btnClearBuffer').addEventListener('click', clearBuffer);
+      document.getElementById('btnFocus').addEventListener('click', () => map.fitBounds(sulBounds));
+    })();
+  </script>
+</body>
+</html>
